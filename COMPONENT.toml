@@ -1,0 +1,26 @@
+# ---
+# schema: .sigmaos-component JSON schema
+# ---
+
+[component]
+name = "sigmaos-earlyoom"
+kind = "system_tool"
+version = "0.1.0"
+format = "bash"
+id = "sigmaos-earlyoom"
+license = "GPL-3.0-or-later"
+description = "earlyoom OOM-daemon wrapper — status/logs/config/service control."
+
+[component.metadata]
+category = "sigmaos"
+branch = "main"
+docs = "github-wiki"
+
+[contract]
+provides = ["memory_management"]
+depends_on = []
+
+[maturity]
+status = "Stable"
+test_evidence = "bash -n clean; graceful not-installed path verified"
+next_milestone = ""

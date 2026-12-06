@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# sigmaos-earlyoom — earlyoom OOM-daemon wrapper for SigmaOS.
+# Status, logs, config inspection, and service control for earlyoom.
+# Inspired by systemd-oomd status and earlyoom's own flags.
+#
+# Commands:
+#   sigmaos-earlyoom status    Service state + config + recent kills
+#   sigmaos-earlyoom logs [-n N]  Journal logs for earlyoom
+#   sigmaos-earlyoom config    Show effective flags/config
+#   sigmaos-earlyoom start|stop|restart  Control service (needs root)
+#   -h, --help                 Show this help
+#
+# Exit code: 0 ok, 1 usage, 2 earlyoom missing.
+
+set -u
+PROG="sigmaos-earlyoom"
+SUDO="${SIGMAOS_SUDO:-sudo}"
+SYSTEMCTL="${SIGMAOS_SYSTEMCTL:-systemctl}"
+JCTL="${SIGMAOS_JCTL:-journalctl}"
+EARLYOOM="${SIGMAOS_EARLYOOM:-earlyoom}"
+
+usage() {
+    cat <<EOF
+Usage: $PROG <command> [args]
+
+  status          Service state, config args, recent kills
+  logs [-n N]     Journal logs (default -n 50)
+  config          Show unit ExecStart + drop-in config
+  start|stop|restart   Control earlyoom.service
+  -h, --help      Show this help
+EOF
+}
+
+have_earlyoom() {
+    command -v "$EARLYOOM" >/dev/null 2>&1 || {
+        echo "$PROG: earlyoom not installed (sudo pacman -S earlyoom)" >&2; return 2; }
+}
+
+cmd_status() {
+    have_earlyoom || return 2
+    echo "Service: $($SYSTEMCTL is-active earlyoom.service 2>/dev/null || echo inactive)"
+    echo "Enabled: $($SYSTEMCTL is-enabled earlyoom.service 2>/dev/null || echo unknown)"
+    pgrep -x earlyoom >/dev/null && echo "Process: running (pid $(pgrep -x earlyoom | head -1))" || echo "Process: not running"
+    echo
+    echo "== Recent kills/notifications =="
+    "$JCTL" -u earlyoom.service --since "24 hours ago" --no-pager 2>/dev/null | \
+        grep -iE 'kill|oom|memory|sigterm' | tail -10 || echo "  (none in last 24h)"
+    echo
+    echo "== Memory pressure =="
+    free -h | awk 'NR==2{print "  Mem: "$3" used / "$2" total ("$5" free)"}'
+    command -v psi >/dev/null && psi -r 2>/dev/null | head -3 || true
+}
+
+cmd_logs() {
+    have_earlyoom || return 2
+    local n="${1:--n 50}"
+    "$JCTL" -u earlyoom.service $n --no-pager 2>/dev/null | tail -50
+}
+
+cmd_config() {
+    have_earlyoom || return 2
+    echo "== Unit =="
+    systemctl cat earlyoom.service 2>/dev/null | grep -vE '^#|^$' | head -20
+    echo
+    echo "== Drop-ins =="
+    ls /etc/systemd/system/earlyoom.service.d/*.conf 2>/dev/null | while read -r f; do
+        echo "--- $f"; cat "$f"
+    done || echo "  (none)"
+}
+
+cmd_ctl() {
+    have_earlyoom || return 2
+    local verb="$1"
+    "$SUDO" "$SYSTEMCTL" "$verb" earlyoom.service && echo "earlyoom $verb ok"
+}
+
+case "${1:-status}" in
+    status)   cmd_status ;;
+    logs)     shift; cmd_logs "$@" ;;
+    config)   cmd_config ;;
+    start|stop|restart) cmd_ctl "$1" ;;
+    -h|--help|help) usage; exit 0 ;;
+    "")       cmd_status ;;
+    *) echo "$PROG: unknown command: $1" >&2; usage >&2; exit 1 ;;
+esac
