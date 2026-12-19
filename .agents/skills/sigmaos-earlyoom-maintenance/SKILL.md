@@ -1,6 +1,6 @@
 ---
 name: sigmaos-earlyoom-maintenance
-description: Maintain SigmaOS-earlyoom (sigmaos): earlyoom OOM-daemon wrapper — status/logs/config/service control.
+description: "Maintain SigmaOS-earlyoom (sigmaos): earlyoom OOM-daemon wrapper — status/logs/config/service control."
 ---
 
 # SigmaOS-earlyoom Maintenance & Parity Skill
