@@ -1,6 +1,7 @@
 # Changelog
 
-## [0.1.0] - 2026-12-06
+## Unreleased
 
 ### Added
-- Initial SigmaOS cron component
+
+- initial earlyoom component (2026-12-06, `78e7e71`)
