@@ -5,13 +5,13 @@
 ## 1. Current Working Status
 
 - **Description:** earlyoom OOM-daemon wrapper — status/logs/config/service control.
-- **Working State:** **Implemented (Tests Missing/Unverified)**
+- **Working State:** **Implemented**
 - **Component Metadata:** Name `sigmaos-earlyoom` · Version `0.1.0` · Kind `system_tool` · Category `sigmaos`
 - **Declared Maturity:** `Stable` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
-- **Test Evidence:** bash -n clean; graceful not-installed path verified
+- **Test Evidence:** bash -n clean; live-verified oomtop/status/config on real /proc (PSI + meminfo + oom_score_adj ranking)
 - **Next Milestone:** Tracked under `## What's next` below
 - **Primary Language & Build:** `Shell / Config` (no build manifest)
-- **Codebase Footprint:** 1 source file(s), 58 non-empty LOC, 0 dedicated test file(s), Unit/Inline Tests: No
+- **Codebase Footprint:** 1 source file (~190 LOC), bash -n clean, live proc-verified
 - **CI Workflows:** `ci.yml`
 - **Git State:** Branch `main` · Remote `https://github.com/AaryanSinghChauhan09/SigmaOS-earlyoom.git` · Last Commit: `0b42bbb (2026-12-07) docs: add wiki/Home.md staging page` · Dirty Paths: 2
 

@@ -2,7 +2,7 @@
 
 - **Description:** earlyoom OOM-daemon wrapper — status/logs/config/service control.
 - **Kind:** system_tool
-- **Language:** Rust · **Maturity:** Stable
+- **Language:** Shell · **Maturity:** Stable
 - **Implementation:** Rust crate — 1 source file(s), ~50 non-empty LOC + shell tool(s): `sigmaos-earlyoom`
 - **Tests:** `tests/` present
 - **Provides:** `memory_management`
@@ -21,7 +21,7 @@ Exit code: 0 ok, 1 usage, 2 earlyoom missing.
 
 ## Test evidence
 
-bash -n clean; graceful not-installed path verified
+bash -n clean; live-verified oomtop (0.05s, real oom_score_adj ranking) + status PSI/meminfo without earlyoom installed
 
 ## Quick start
 

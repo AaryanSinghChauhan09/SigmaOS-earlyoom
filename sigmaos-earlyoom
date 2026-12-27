@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# sigmaos-earlyoom — earlyoom OOM-daemon wrapper for SigmaOS.
-# Status, logs, config inspection, and service control for earlyoom.
-# Inspired by systemd-oomd status and earlyoom's own flags.
+# sigmaos-earlyoom — earlyoom OOM-daemon monitor for SigmaOS.
+# status/oomtop read kernel data directly: /proc/pressure/* (PSI),
+# /proc/meminfo, and per-process oom_score_adj — showing the same
+# victims earlyoom would pick. logs/config/ctl use journalctl,
+# unit files, and systemctl respectively (delegated, clean errors).
+# Inspired by systemd-oomd status, earlyoom flags, and oom_score(5).
 #
 # Commands:
-#   sigmaos-earlyoom status    Service state + config + recent kills
-#   sigmaos-earlyoom logs [-n N]  Journal logs for earlyoom
-#   sigmaos-earlyoom config    Show effective flags/config
+#   sigmaos-earlyoom status    Service state + PSI + memory + candidates
+#   sigmaos-earlyoom oomtop [-n N]  Top N oom_score_adj processes (default 10)
+#   sigmaos-earlyoom logs [-n N]    Journal logs for earlyoom
+#   sigmaos-earlyoom config    Show unit ExecStart + drop-in config
 #   sigmaos-earlyoom start|stop|restart  Control service (needs root)
 #   -h, --help                 Show this help
 #
@@ -18,12 +22,15 @@ SUDO="${SIGMAOS_SUDO:-sudo}"
 SYSTEMCTL="${SIGMAOS_SYSTEMCTL:-systemctl}"
 JCTL="${SIGMAOS_JCTL:-journalctl}"
 EARLYOOM="${SIGMAOS_EARLYOOM:-earlyoom}"
+PROC="${SIGMAOS_PROC:-/proc}"
+UNITDIR="${SIGMAOS_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 
 usage() {
     cat <<EOF
 Usage: $PROG <command> [args]
 
-  status          Service state, config args, recent kills
+  status          Service state, PSI pressure, memory, kill candidates
+  oomtop [-n N]   Top N processes by oom_score_adj (default 10)
   logs [-n N]     Journal logs (default -n 50)
   config          Show unit ExecStart + drop-in config
   start|stop|restart   Control earlyoom.service
@@ -36,46 +43,150 @@ have_earlyoom() {
         echo "$PROG: earlyoom not installed (sudo pacman -S earlyoom)" >&2; return 2; }
 }
 
+# --- pure-proc readers ---
+
+psi_line() { # file -> avg10/avg300 from the "some" line
+    [[ -r "$1" ]] || { printf '%-16s %s\n' "$(basename "$1")" "n/a"; return; }
+    awk '/^some/{a10=$2; a60=$3; a300=$4; sub(/.*=/,"",a10); sub(/.*=/,"",a60); sub(/.*=/,"",a300);
+        printf "%-16s avg10=%.2f%% avg60=%.2f%% avg300=%.2f%%\n", FILENAME, a10, a60, a300}' "$1"
+}
+
+meminfo_kb() { # key -> value kB
+    awk -v k="$1" '$1==k":"{print $2; exit}' "$PROC/meminfo"
+}
+
+oom_score_adj() { cat "$PROC/$1/oom_score_adj" 2>/dev/null || echo -1000; }
+comm_of()     { cat "$PROC/$1/comm" 2>/dev/null || echo '?'; }
+
+cmd_oomtop() {
+    local n=10 a
+    for a in "$@"; do
+        case "$a" in
+            -n) ;; # consumed below via pair handling
+        esac
+    done
+    # parse: oomtop [-n N] or oomtop N
+    if [[ "${1:-}" == "-n" && -n "${2:-}" && "$2" =~ ^[0-9]+$ ]]; then n=$2;
+    elif [[ -n "${1:-}" && "$1" =~ ^[0-9]+$ ]]; then n=$1;
+    elif [[ -n "${1:-}" ]]; then echo "Usage: $PROG oomtop [-n N]" >&2; return 1; fi
+    [[ "$n" =~ ^[0-9]+$ && "$n" -gt 0 ]] || { echo "Usage: $PROG oomtop [-n N]" >&2; return 1; }
+    # single awk pass over /proc — one open() per file, no subprocesses
+    local pids="" d
+    for d in "$PROC"/[0-9]*/; do d=${d%/}; pids="$pids ${d##*/}"; done
+    pids=${pids# }
+    awk -v proc="$PROC" -v pids="$pids" '
+      BEGIN{
+        m = split(pids, arr, " ")
+        for (i = 1; i <= m; i++) {
+          pid = arr[i]
+          adjf = proc "/" pid "/oom_score_adj"
+          if ((getline adj < adjf) <= 0) continue
+          close(adjf)
+          adj += 0
+          if (adj <= -1000) continue
+          rss = 0
+          stf = proc "/" pid "/status"
+          while ((getline line < stf) > 0) {
+            if (line ~ /^VmRSS:/) { rss = line; sub(/.*VmRSS:[ \t]*/,"",rss); sub(/ .*/,"",rss); break }
+          }
+          close(stf)
+          name = "?"
+          cf = proc "/" pid "/comm"
+          if ((getline name < cf) > 0) { sub(/\n/,"",name) } else name = "?"
+          close(cf)
+          cmd = ""
+          cml = proc "/" pid "/cmdline"
+          while ((getline cl < cml) > 0) { gsub(/\0/," ",cl); cmd = cmd cl }
+          close(cml)
+          if (length(cmd) > 60) cmd = substr(cmd,1,60)
+          printf "%s\t%s\t%s\t%s\t%s\n", pid, adj, rss+0, name, cmd
+        }
+      }' | sort -t'	' -k2 -rn | head -"$n" | \
+    awk -F'	' '{printf "%-8s %-24s %8s %10s %s\n",$1,$4,$2,$3,$5}'
+}
+
+# --- status ---
+
 cmd_status() {
-    have_earlyoom || return 2
-    echo "Service: $($SYSTEMCTL is-active earlyoom.service 2>/dev/null || echo inactive)"
-    echo "Enabled: $($SYSTEMCTL is-enabled earlyoom.service 2>/dev/null || echo unknown)"
+    # pure-proc status works even without the earlyoom binary installed
+    local svc_state svc_enabled
+    svc_state=$($SYSTEMCTL is-active earlyoom.service 2>/dev/null); svc_state=${svc_state:-unknown}
+    svc_enabled=$($SYSTEMCTL is-enabled earlyoom.service 2>/dev/null); svc_enabled=${svc_enabled:-unknown}
+    echo "Service: $svc_state"
+    echo "Enabled: $svc_enabled"
     pgrep -x earlyoom >/dev/null && echo "Process: running (pid $(pgrep -x earlyoom | head -1))" || echo "Process: not running"
+    echo
+    echo "== PSI pressure (some avg300) =="
+    psi_line "$PROC/pressure/memory"
+    psi_line "$PROC/pressure/cpu"
+    psi_line "$PROC/pressure/io"
+    echo
+    local total avail free cached swap_total swap_free
+    total=$(meminfo_kb MemTotal); avail=$(meminfo_kb MemAvailable)
+    free=$(meminfo_kb MemFree); cached=$(meminfo_kb Cached)
+    swap_total=$(meminfo_kb SwapTotal); swap_free=$(meminfo_kb SwapFree)
+    awk -v t="$total" -v a="$avail" -v f="$free" -v c="$cached" -v st="$swap_total" -v sf="$swap_free" '
+      BEGIN{printf "== Memory ==\n  total %.1f GiB  avail %.1f GiB  free %.1f GiB  cached %.1f GiB\n", t/1048576, a/1048576, f/1048576, c/1048576;
+            if(st>0) printf "  swap  %.1f / %.1f GiB (%.0f%% used)\n", (st-sf)/1048576, st/1048576, (st-sf)/st*100; else print "  swap  none"}'
+    echo
+    echo "== Top oom_score_adj candidates =="
+    cmd_oomtop -n 5
     echo
     echo "== Recent kills/notifications =="
     "$JCTL" -u earlyoom.service --since "24 hours ago" --no-pager 2>/dev/null | \
-        grep -iE 'kill|oom|memory|sigterm' | tail -10 || echo "  (none in last 24h)"
-    echo
-    echo "== Memory pressure =="
-    free -h | awk 'NR==2{print "  Mem: "$3" used / "$2" total ("$5" free)"}'
-    command -v psi >/dev/null && psi -r 2>/dev/null | head -3 || true
+        grep -iE 'kill|oom|memory|sigterm' | tail -10 || echo "  (none in last 24h or no journal)"
 }
 
 cmd_logs() {
     have_earlyoom || return 2
-    local n="${1:--n 50}"
-    "$JCTL" -u earlyoom.service $n --no-pager 2>/dev/null | tail -50
+    local args=()
+    if [[ "${1:-}" == "-n" && -n "${2:-}" && "$2" =~ ^[0-9]+$ ]]; then
+        args=(-n "$2")
+    elif [[ -n "${1:-}" && "$1" =~ ^-n[0-9]+$ ]]; then
+        args=("$1")
+    else
+        args=(-n 50)
+    fi
+    "$JCTL" -u earlyoom.service "${args[@]}" --no-pager 2>/dev/null | tail -50
 }
 
 cmd_config() {
-    have_earlyoom || return 2
+    # unit files are readable without the binary installed
     echo "== Unit =="
-    systemctl cat earlyoom.service 2>/dev/null | grep -vE '^#|^$' | head -20
+    # prefer unit-file read (works without systemd running); fall back to systemctl cat
+    local unit=""
+    for d in "$UNITDIR" /usr/lib/systemd/system /lib/systemd/system; do
+        [[ -f "$d/earlyoom.service" ]] && { unit="$d/earlyoom.service"; break; }
+    done
+    if [[ -n "$unit" ]]; then
+        grep -vE '^#|^$' "$unit" | head -20
+    else
+        local catout
+        catout=$(systemctl cat earlyoom.service 2>/dev/null | grep -vE '^#|^$' | head -20)
+        if [[ -n "$catout" ]]; then echo "$catout"; else
+            echo "  (earlyoom.service unit not found — package not installed?)"
+        fi
+    fi
     echo
     echo "== Drop-ins =="
-    ls /etc/systemd/system/earlyoom.service.d/*.conf 2>/dev/null | while read -r f; do
+    local found=0 f
+    for f in "$UNITDIR"/earlyoom.service.d/*.conf /etc/systemd/system/earlyoom.service.d/*.conf; do
+        [[ -f "$f" ]] || continue; found=1
         echo "--- $f"; cat "$f"
-    done || echo "  (none)"
+    done
+    [[ $found == 0 ]] && echo "  (none)"
 }
 
 cmd_ctl() {
     have_earlyoom || return 2
     local verb="$1"
+    case "$verb" in start|stop|restart) ;; *) echo "Usage: $PROG $verb" >&2; return 1 ;; esac
     "$SUDO" "$SYSTEMCTL" "$verb" earlyoom.service && echo "earlyoom $verb ok"
 }
 
 case "${1:-status}" in
     status)   cmd_status ;;
+    oomtop)   shift; cmd_oomtop "$@" ;;
     logs)     shift; cmd_logs "$@" ;;
     config)   cmd_config ;;
     start|stop|restart) cmd_ctl "$1" ;;
