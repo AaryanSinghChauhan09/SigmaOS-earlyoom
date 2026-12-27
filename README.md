@@ -2,17 +2,18 @@
 
 - **Description:** earlyoom OOM-daemon wrapper — status/logs/config/service control.
 - **Kind:** system_tool
-- **Language:** Shell · **Maturity:** Stable
-- **Implementation:** Rust crate — 1 source file(s), ~50 non-empty LOC + shell tool(s): `sigmaos-earlyoom`
+- **Language:** shell · **Maturity:** Stable
+- **Implementation:** shell tool(s): `sigmaos-earlyoom`
 - **Tests:** `tests/` present
 - **Provides:** `memory_management`
 
 ## CLI
 
 ```
-sigmaos-earlyoom status    Service state + config + recent kills
-  sigmaos-earlyoom logs [-n N]  Journal logs for earlyoom
-  sigmaos-earlyoom config    Show effective flags/config
+sigmaos-earlyoom status    Service state + PSI + memory + candidates
+  sigmaos-earlyoom oomtop [-n N]  Top N oom_score_adj processes (default 10)
+  sigmaos-earlyoom logs [-n N]    Journal logs for earlyoom
+  sigmaos-earlyoom config    Show unit ExecStart + drop-in config
   sigmaos-earlyoom start|stop|restart  Control service (needs root)
   -h, --help                 Show this help
 
@@ -21,13 +22,9 @@ Exit code: 0 ok, 1 usage, 2 earlyoom missing.
 
 ## Test evidence
 
-bash -n clean; live-verified oomtop (0.05s, real oom_score_adj ranking) + status PSI/meminfo without earlyoom installed
+bash -n clean; live-verified /proc/pressure + /proc/meminfo + oom_score_adj (oomtop 0.05s)
 
 ## Quick start
-
-```sh
-(no build recipe — see AGENTS.md)
-```
 
 ```sh
 ./sigmaos-earlyoom --help
@@ -41,7 +38,8 @@ bash -n clean; live-verified oomtop (0.05s, real oom_score_adj ranking) + status
 ## Build & Test
 
 ```sh
-(no build recipe — see AGENTS.md)
+bash -n sigmaos-earlyoom
+./sigmaos-earlyoom
 ```
 
 ## Agent notes
