@@ -71,7 +71,7 @@ Maintainer: SigmaOS Contributors <sigmaos@users.noreply.github.com>
 Section: utils
 Priority: optional
 Description: earlyoom OOM-daemon wrapper — status/logs/config/service control.
- earlyoom OOM-daemon wrapper — status/logs/config/service control.
+ SigmaOS component: earlyoom OOM-daemon wrapper — status/logs/config/service control.
 CTL
 
 PKG_DESC="$(sed -n 's/^Description: //p' "${STAGE}/DEBIAN/control" | head -1)"
