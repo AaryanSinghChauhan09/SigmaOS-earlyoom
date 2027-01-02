@@ -1,6 +1,7 @@
 ## SigmaOS-earlyoom
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-earlyoom — Development Plan
 - [earlyoom_Wiki](earlyoom_Wiki.md) — SigmaOS-earlyoom Component Wiki
 
 ## Fleet
